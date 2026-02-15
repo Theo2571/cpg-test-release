@@ -1,0 +1,8 @@
+node_modules/
+frontend/node_modules/
+frontend/dist/
+cpg.db
+*.db
+.idea/
+.env
+*.log

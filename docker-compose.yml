@@ -1,0 +1,20 @@
+services:
+  cpg-explorer:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - CPG_DB=/data/cpg.db
+      - PORT=8080
+    volumes:
+      - cpg-data:/data
+    # First run generates ~900MB DB (15-30 min). Subsequent runs use cached DB.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 600s  # Allow up to 10 min for DB generation on first run
+
+volumes:
+  cpg-data:

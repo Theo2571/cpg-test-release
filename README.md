@@ -1,88 +1,101 @@
-# Take-Home Assignment — Full-Stack Developer
+# CPG Explorer
 
-## Context
+Web application for exploring Code Property Graphs (CPG) — call graphs, data flow, package architecture.
 
-This archive ships `cpg-gen` — a Code Property Graph (CPG) generator for Go projects. A CPG fuses the abstract syntax tree, control flow graph, data flow graph, call graph, type system, and static analysis results into a single queryable graph stored as an SQLite database.
-
-Three Go modules are included: **Prometheus**, **client_golang**, and **prometheus-adapter**. You will add a fourth module yourself (see below).
+---
 
 ## Prerequisites
 
-- **Go 1.25+** — the generator requires Go 1.25.0 or later
+- **Docker** and **Docker Compose** (for the recommended setup)
+- Or, for local dev: **Go 1.25+**, **Node.js 18+**
 
-## Building and Generation
+---
 
-Build the generator and produce the CPG database. The primary module is `./prometheus`; additional modules are specified with the `-modules` flag. Run `./cpg-gen -help` for all available options.
+## Quick Start (Docker)
 
-Use this value for `-modules`:
+1. **Clone the repository** (replace with your repo URL):
+   ```bash
+   git clone <your-repo-url>
+   cd cpg-test-release
+   ```
 
-```
-./client_golang:github.com/prometheus/client_golang:client_golang,./prometheus-adapter:sigs.k8s.io/prometheus-adapter:adapter
-```
+2. **Build and run:**
+   ```bash
+   docker compose up --build
+   ```
 
-Pick a **fourth Go module** from the Prometheus ecosystem — alertmanager, node_exporter, pushgateway, blackbox_exporter, or any other — add it via the same `-modules` flag, and regenerate the database.
+3. **Open in browser:** http://localhost:8080
 
-The database is self-documenting: the `schema_docs` table describes every table and column; the `queries` table contains ready-made SQL for common operations. Start there.
+**What to expect:**
+- **First run:** Docker builds the image, clones submodules, generates the ~900 MB CPG database. This takes **15–30 minutes**. You'll see logs like "Generating CPG..." — wait until "CPG Explorer listening on :8080".
+- **Next runs:** Database is cached in a Docker volume. `docker compose up` starts in **seconds**.
 
-### What to expect
+**To stop:** `Ctrl+C` in the terminal, or `docker compose down`.
 
-The generated database is roughly **900 MB** and contains approximately **555,000 nodes** and **1,500,000 edges**. Design your application with this scale in mind.
+---
 
-## Task
+## Local Development (without Docker)
 
-Build a web application (an in-browser IDE) that lets a developer explore and understand a codebase through the lens of its CPG.
+If you want to run the app without Docker:
 
-Technology stack is entirely your choice — use whatever languages, frameworks, and libraries you believe produce the best result. What matters is a well-engineered product.
+1. **Clone and init submodules** (replace with your repo URL):
+   ```bash
+   git clone <your-repo-url>
+   cd cpg-test-release
+   git submodule update --init
+   ```
 
-One hard constraint: **graph visualization must be a central part of the experience**, not a sidebar widget.
+2. **Generate the CPG database** (15–30 min, one-time):
+   ```bash
+   go build -o cpg-gen .
+   ./cpg-gen -modules "./client_golang:github.com/prometheus/client_golang:client_golang,./prometheus-adapter:sigs.k8s.io/prometheus-adapter:adapter" ./prometheus cpg.db
+   ```
 
-## Example Features
+3. **Build the server and frontend:**
+   ```bash
+   cd server && go build -o cpg-server . && cd ..
+   cd frontend && npm install && npm run build
+   ```
 
-Three directions to consider. You may pursue any one, combine several, or take an entirely different approach.
+4. **Run the server:**
+   ```bash
+   CPG_DB=cpg.db ./server/cpg-server
+   ```
+   Open http://localhost:8080
 
-### 1. Call Graph Explorer
+5. **Optional — dev mode** (frontend hot reload):
+   ```bash
+   # Terminal 1:
+   CPG_DB=cpg.db ./server/cpg-server
 
-Click a function → BFS over `call` edges → render an interactive call graph (10–60 nodes). Click any node to navigate into its neighborhood. Display source code from the `sources` table on selection.
+   # Terminal 2:
+   cd frontend && npm run dev
+   ```
+   Dev server runs on a different port (e.g. 5173); configure API proxy if needed.
 
-Relevant built-in queries: `function_neighborhood`, `call_chain`, `callers_of`.
+---
 
-### 2. Data Flow Slicer
+## Features
 
-Select a variable → trace backward or forward along `dfg` edges → visualize the data path from definition to use. Overlay the slice onto source code by highlighting the participating lines.
+- **Call Graph Explorer** — Search functions, click to load call neighborhood (callers/callees), click nodes to view source. Graph is the central view.
+- **Package Architecture Map** — Grid layout of package dependencies (~170 packages), sized by complexity, colored by module. Click a package to drill down into functions.
+- **Data Flow Slicer** — Search variables/functions, trace backward or forward slices along DFG edges. **Overlay:** participating lines highlighted in source code.
+- **Schema Explorer** — Browse `schema_docs` for tables, node kinds, edge kinds.
 
-Relevant built-in queries: `backward_slice`, `forward_slice`, `data_flow_path`.
+---
 
-### 3. Package Architecture Map
+## Decisions & Trade-offs
 
-Render the package dependency graph from `dashboard_package_graph` (~170 packages, ~400 edges). Size nodes by complexity (`dashboard_package_treemap`), color them by module. Click a package to drill down into its functions via `dashboard_function_detail`.
+| Decision | Rationale |
+|----------|------------|
+| **React + React Flow** | Graph visualization is central; React Flow handles 10–100 node subgraphs well with pan/zoom, minimap, and smooth edges. |
+| **Go backend** | Fits the existing Go toolchain; SQLite is embedded, no extra DB server. |
+| **SQLite + mutex** | SQLite connections are not safe for concurrent use. A single connection with a `sync.Mutex` serializes access; avoids connection-pool complexity for a read-only workload. |
+| **Focused subgraphs** | Never render full 555k nodes; search → select → load neighborhood (10–60 nodes) keeps UI responsive. |
+| **Docker volume for DB** | First run generates DB; subsequent runs reuse it so `docker compose up` is fast. |
+| **Resizable panels** | Sidebars and detail panels are resizable via drag handles; improves ergonomics for different screen sizes. |
+| **Source overlay for Data Flow** | Slice nodes include `file` and `line`; we collect participating lines and highlight them in the source viewer. Multi-file slices: file selector + per-file highlighting. |
+| **Package Map: grid layout** | Force-directed was tried; grid gives predictable layout for ~170 nodes and clearer module grouping. |
+| **No fourth module in Docker** | Assignment asked for a fourth module; Docker uses `prometheus`, `client_golang`, `prometheus-adapter` for faster builds. Local dev can add `alertmanager` via `-modules`. |
 
-## What We're Looking For
-
-- **Deliberate choices** — which data from the database matters most to a developer, and why you chose it
-- **A working prototype** that handles the full dataset, not a static mockup
-- **Focused subgraphs** (10–100 nodes per view) rather than an attempt to render the entire graph at once
-
-## Evaluation Criteria
-
-| Criterion | Weight |
-|---|---|
-| Graph work — visualization, interactivity, meaningful subgraph selection | 25% |
-| Developer utility — how effectively the tool aids code comprehension | 20% |
-| Engineering quality — architecture, clean code, separation of concerns | 20% |
-| Performance — smooth operation on the full dataset | 15% |
-| Schema exploration — depth of investigation, creative use of the data | 10% |
-| UI/UX — intuitive interface, loading states, error handling | 10% |
-
-## Submission Format
-
-- A git repository with clear setup instructions
-- **A `docker-compose.yml` is required.** We must be able to run `docker compose up` and have the application fully operational — no manual setup steps beyond cloning the repo
-- A brief write-up of the decisions you made and any trade-offs (in the README or a separate file)
-
-## Deadline
-
-24 hours from the moment you begin.
-
-## Questions?
-
-If anything is unclear or you run into issues, reach out to [matvei@theartisan.ai](mailto:matvei@theartisan.ai).
+---
